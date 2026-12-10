@@ -48,14 +48,16 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
 		startedAt := time.Now()
-		devices, _, err := readDevices(*logPath)
+		snapshot, resolvedLogPath, err := readDeviceSnapshot(*logPath)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 
 		var body bytes.Buffer
-		exporter.WriteDeviceMetrics(&body, devices)
+		exporter.WriteDeviceMetrics(&body, snapshot.BatteryDevices)
+		exporter.WriteDeviceProfileMetrics(&body, snapshot.Profiles)
+		exporter.WriteChromaProfileMetrics(&body, synapse.ReadChromaProfile(resolvedLogPath))
 		exporter.WriteBuildInfoMetric(&body, currentBuildInfo())
 		scrapeDurationMilliseconds := float64(time.Since(startedAt).Microseconds()) / 1000
 		exporter.WriteScrapeDurationMetric(&body, scrapeDurationMilliseconds)
@@ -101,51 +103,56 @@ func versionText() string {
 }
 
 func readDevices(logPath string) ([]synapse.Device, string, error) {
+	snapshot, resolvedLogPath, err := readDeviceSnapshot(logPath)
+	return snapshot.BatteryDevices, resolvedLogPath, err
+}
+
+func readDeviceSnapshot(logPath string) (synapse.DeviceSnapshot, string, error) {
 	if logPath != "" {
-		devices, err := readDevicesFromFile(logPath)
-		return devices, logPath, err
+		snapshot, _, err := readDeviceSnapshotFromFile(logPath)
+		return snapshot, logPath, err
 	}
 
 	logPaths, err := synapse.DefaultLogPaths()
 	if err != nil {
-		return nil, "", err
+		return synapse.DeviceSnapshot{}, "", err
 	}
 
 	var lastErr error
 	for _, candidatePath := range logPaths {
-		devices, err := readDevicesFromFile(candidatePath)
+		snapshot, found, err := readDeviceSnapshotFromFile(candidatePath)
 		if err != nil {
 			lastErr = err
 			continue
 		}
-		if len(devices) > 0 {
-			return devices, candidatePath, nil
+		if found {
+			return snapshot, candidatePath, nil
 		}
 	}
 
 	if lastErr != nil {
-		return nil, "", lastErr
+		return synapse.DeviceSnapshot{}, "", lastErr
 	}
-	return nil, "", fmt.Errorf("no battery devices found in %d Razer Synapse systray logs", len(logPaths))
+	return synapse.DeviceSnapshot{}, "", fmt.Errorf("no device snapshot found in %d Razer Synapse systray logs", len(logPaths))
 }
 
-func readDevicesFromFile(logPath string) ([]synapse.Device, error) {
+func readDeviceSnapshotFromFile(logPath string) (synapse.DeviceSnapshot, bool, error) {
 	file, err := os.Open(logPath)
 	if err != nil {
-		return nil, fmt.Errorf("open log %s: %w", logPath, err)
+		return synapse.DeviceSnapshot{}, false, fmt.Errorf("open log %s: %w", logPath, err)
 	}
 	defer file.Close()
 
 	info, err := file.Stat()
 	if err != nil {
-		return nil, fmt.Errorf("stat log %s: %w", logPath, err)
+		return synapse.DeviceSnapshot{}, false, fmt.Errorf("stat log %s: %w", logPath, err)
 	}
 
-	devices, err := synapse.ParseLatestDevicesFromLog(file, info.Size())
+	snapshot, found, err := synapse.ParseLatestDeviceSnapshot(file, info.Size())
 	if err != nil {
-		return nil, fmt.Errorf("parse log %s: %w", logPath, err)
+		return synapse.DeviceSnapshot{}, false, fmt.Errorf("parse log %s: %w", logPath, err)
 	}
-	return devices, nil
+	return snapshot, found, nil
 }
 
 func printDevices(logPath string, devices []synapse.Device) {

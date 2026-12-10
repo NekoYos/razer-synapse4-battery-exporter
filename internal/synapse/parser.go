@@ -15,11 +15,16 @@ const reverseReadBlockSize = 64 * 1024
 type localizedName map[string]string
 
 type rawDevice struct {
-	SerialNumber string        `json:"serialNumber"`
-	Name         localizedName `json:"name"`
-	ProductName  localizedName `json:"productName"`
-	Category     string        `json:"category"`
-	PowerStatus  *struct {
+	SerialNumber  string        `json:"serialNumber"`
+	Name          localizedName `json:"name"`
+	ProductName   localizedName `json:"productName"`
+	Category      string        `json:"category"`
+	ActiveProfile string        `json:"activeProfile"`
+	Profiles      []struct {
+		GUID string `json:"guid"`
+		Name string `json:"name"`
+	} `json:"profiles"`
+	PowerStatus *struct {
 		ChargingStatus string `json:"chargingStatus"`
 		Level          int    `json:"level"`
 	} `json:"powerStatus"`
@@ -48,12 +53,32 @@ func ParseDevicesFromLog(r io.Reader) ([]Device, error) {
 }
 
 func ParseLatestDevicesFromLog(r io.ReaderAt, size int64) ([]Device, error) {
-	if size == 0 {
-		return nil, nil
-	}
+	snapshot, _, err := ParseLatestDeviceSnapshot(r, size)
+	return snapshot.BatteryDevices, err
+}
 
-	var pending []byte
+func ParseLatestDeviceSnapshot(r io.ReaderAt, size int64) (DeviceSnapshot, bool, error) {
+	var snapshot DeviceSnapshot
+	var found bool
 	var latestParseErr error
+	err := scanLogBackward(r, size, func(line string) bool {
+		parsed, ok, err := parseDeviceSnapshot(line)
+		if err != nil && latestParseErr == nil {
+			latestParseErr = err
+		}
+		if ok {
+			snapshot, found = parsed, true
+		}
+		return ok
+	})
+	if err == nil && !found {
+		err = latestParseErr
+	}
+	return snapshot, found, err
+}
+
+func scanLogBackward(r io.ReaderAt, size int64, visit func(string) bool) error {
+	var pending []byte
 	for offset := size; offset > 0; {
 		readSize := int64(reverseReadBlockSize)
 		if offset < readSize {
@@ -64,7 +89,7 @@ func ParseLatestDevicesFromLog(r io.ReaderAt, size int64) ([]Device, error) {
 		chunk := make([]byte, readSize)
 		n, err := r.ReadAt(chunk, offset)
 		if err != nil && err != io.EOF {
-			return nil, err
+			return err
 		}
 
 		combined := append(chunk[:n], pending...)
@@ -78,70 +103,67 @@ func ParseLatestDevicesFromLog(r io.ReaderAt, size int64) ([]Device, error) {
 
 		for i := len(lines) - 1; i >= start; i-- {
 			line := strings.TrimRight(string(lines[i]), "\r")
-			devices, ok, err := ParseDevicesLine(line)
-			if err != nil {
-				if strings.Contains(line, devicesMarker) && latestParseErr == nil {
-					latestParseErr = err
-				}
-				continue
-			}
-			if ok {
-				return devices, nil
+			if visit(line) {
+				return nil
 			}
 		}
 	}
 
-	if len(pending) > 0 {
-		line := strings.TrimRight(string(pending), "\r")
-		devices, ok, err := ParseDevicesLine(line)
-		if err != nil {
-			if latestParseErr == nil {
-				latestParseErr = err
-			}
-		} else if ok {
-			return devices, nil
-		}
-	}
-
-	if latestParseErr != nil {
-		return nil, latestParseErr
-	}
-	return nil, nil
+	return nil
 }
 
 func ParseDevicesLine(line string) ([]Device, bool, error) {
+	snapshot, ok, err := parseDeviceSnapshot(line)
+	return snapshot.BatteryDevices, ok, err
+}
+
+func parseDeviceSnapshot(line string) (DeviceSnapshot, bool, error) {
 	idx := strings.Index(line, devicesMarker)
 	if idx == -1 {
-		return nil, false, nil
+		return DeviceSnapshot{}, false, nil
 	}
 
 	payload := strings.TrimSpace(line[idx+len(devicesMarker):])
 	start := strings.IndexByte(payload, '[')
 	if start == -1 {
-		return nil, false, nil
+		return DeviceSnapshot{}, false, nil
 	}
 
 	var raw []rawDevice
 	decoder := json.NewDecoder(bytes.NewBufferString(payload[start:]))
 	if err := decoder.Decode(&raw); err != nil {
-		return nil, false, fmt.Errorf("parse devices json: %w", err)
+		return DeviceSnapshot{}, false, fmt.Errorf("parse devices json: %w", err)
 	}
 
-	devices := make([]Device, 0, len(raw))
+	snapshot := DeviceSnapshot{BatteryDevices: make([]Device, 0, len(raw))}
 	for _, item := range raw {
+		name := bestName(item.Name, item.ProductName)
+		if item.ActiveProfile != "" {
+			for _, profile := range item.Profiles {
+				if strings.EqualFold(profile.GUID, item.ActiveProfile) && strings.TrimSpace(profile.Name) != "" {
+					snapshot.Profiles = append(snapshot.Profiles, DeviceProfile{
+						SerialNumber: item.SerialNumber,
+						Name:         name,
+						Category:     item.Category,
+						Profile:      profile.Name,
+					})
+					break
+				}
+			}
+		}
 		if item.PowerStatus == nil {
 			continue
 		}
-		devices = append(devices, Device{
+		snapshot.BatteryDevices = append(snapshot.BatteryDevices, Device{
 			SerialNumber:   item.SerialNumber,
-			Name:           bestName(item.Name, item.ProductName),
+			Name:           name,
 			Category:       item.Category,
 			BatteryLevel:   item.PowerStatus.Level,
 			ChargingStatus: item.PowerStatus.ChargingStatus,
 		})
 	}
 
-	return devices, true, nil
+	return snapshot, true, nil
 }
 
 func bestName(names ...localizedName) string {

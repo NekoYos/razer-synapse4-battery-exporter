@@ -1,9 +1,9 @@
 # Razer Synapse 4 Battery Exporter
 
-Prometheus exporter for Razer Synapse 4 device battery levels on Windows.
+Prometheus exporter for Razer Synapse 4 battery levels and active profiles on Windows.
 
-The exporter reads the current user's Razer Synapse 4 systray logs and exposes
-battery metrics for devices such as wireless mice and keyboards.
+The exporter reads the current user's Razer Synapse 4 logs and exposes
+battery metrics, active device profiles, and the active Chroma Studio profile.
 
 The exporter is read-only. It does not control Razer Synapse, does not talk to
 Razer devices, and does not change device or Synapse state. Its logic only reads
@@ -21,14 +21,15 @@ Razer Synapse 4 writes device snapshots to logs under:
 
 The exporter looks for `systray_systrayv*.log` files on every scrape, tries them
 from newest to oldest, and reads each file from the end until it finds a valid
-`devices:` snapshot with battery-capable devices.
+`devices:` snapshot. The same snapshot supplies battery metrics and device
+profiles, including profiles for devices without battery data.
+
+The exporter reads `lighting-engine*.log` from the same directory for the last
+applied Chroma Studio profile. Both lookups can use older files after log rotation.
+Chroma metrics reflect the last confirmed state recorded in the available logs.
 
 All data comes from those existing local log files. The exporter does not use
 Razer device APIs or send commands to Synapse.
-
-This is intentionally tolerant of Synapse log rotation: if a new log file exists
-but does not yet contain device data, the exporter falls back to an older log
-that still has the latest valid snapshot.
 
 ## Metrics
 
@@ -51,6 +52,10 @@ razer_device_battery_level{name="Razer DeathStalker V2 Pro",serial="PM2252F66100
 razer_device_battery_status{name="Razer Naga V2 Pro",serial="PM2403H24700999",category="MOUSE"} 1
 razer_device_battery_status{name="Razer DeathStalker V2 Pro",serial="PM2252F66100999",category="KEYBOARD"} 1
 
+razer_device_active_profile_info{name="Razer Naga V2 Pro",serial="PM2403H24700999",category="MOUSE",profile="Mouse-Default"} 1
+razer_chroma_active_profile_known 1
+razer_chroma_active_profile_info{profile="Chroma-Default-RGB"} 1
+
 # HELP razer_exporter_build_info Razer Synapse 4 Battery Exporter build information.
 # TYPE razer_exporter_build_info gauge
 razer_exporter_build_info{version="v0.1.0",commit="e025c71",build_date="2026-06-26T00:00:00Z"} 1
@@ -70,6 +75,11 @@ Battery status values:
 
 `chargingStatus` is intentionally exported as a numeric metric, not as a label,
 so status changes do not create new Prometheus time series.
+
+The exporter emits a device profile sample when the snapshot maps an active
+profile ID to a name. It reports `razer_chroma_active_profile_known 0` when
+Chroma Studio is disabled or the exporter cannot resolve the active profile.
+In either case it omits `razer_chroma_active_profile_info`.
 
 `razer_exporter_scrape_duration_milliseconds` is measured on every `/metrics`
 request. It covers log discovery, file reading, parsing, and Prometheus output

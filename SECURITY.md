@@ -12,8 +12,8 @@ machine details.
 ## Data Access
 
 The exporter reads only local Razer Synapse log files from the current user's
-profile and exposes battery metrics over HTTP. By default it listens on all
-interfaces at `:9978`.
+profile and exposes battery metrics and active profile names over HTTP. By
+default it listens on all interfaces at `:9978`.
 
 If you do not want the exporter reachable from other machines, run it with:
 

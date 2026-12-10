@@ -24,18 +24,26 @@ func DefaultLogPaths() ([]string, error) {
 		return nil, errors.New("LOCALAPPDATA is not set")
 	}
 
-	matches, err := filepath.Glob(filepath.Join(localAppData, defaultLogGlob))
+	pattern := filepath.Join(localAppData, defaultLogGlob)
+	matches, err := matchingLogs(pattern)
 	if err != nil {
 		return nil, err
 	}
 	if len(matches) == 0 {
-		return nil, fmt.Errorf("no Razer Synapse systray logs found at %s", filepath.Join(localAppData, defaultLogGlob))
+		return nil, fmt.Errorf("no Razer Synapse systray logs found at %s", pattern)
 	}
+	return matches, nil
+}
 
+func matchingLogs(pattern string) ([]string, error) {
+	matches, err := filepath.Glob(pattern)
+	if err != nil {
+		return nil, err
+	}
 	sort.Slice(matches, func(i, j int) bool {
 		left, leftErr := os.Stat(matches[i])
 		right, rightErr := os.Stat(matches[j])
-		if leftErr != nil || rightErr != nil {
+		if leftErr != nil || rightErr != nil || left.ModTime().Equal(right.ModTime()) {
 			return matches[i] < matches[j]
 		}
 		return left.ModTime().After(right.ModTime())

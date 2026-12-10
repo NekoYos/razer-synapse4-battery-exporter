@@ -6,6 +6,25 @@ import (
 	"testing"
 )
 
+func TestParseLatestDeviceSnapshotIncludesProfilesWithoutBattery(t *testing.T) {
+	input := strings.Join([]string{
+		`mapDevices ~ devices: [{"serialNumber":"keyboard","activeProfile":"old","profiles":[{"guid":"old","name":"Old"}]}]`,
+		`mapDevices ~ devices: [{"serialNumber":"mouse","powerStatus":{"level":0}},{"serialNumber":"keyboard","activeProfile":"NEW","profiles":[{"guid":"new","name":"Gaming"}]},{"serialNumber":"dock","activeProfile":"missing","profiles":[{"guid":"other","name":"Default"}]}]`,
+		`mapDevices ~ devices: [{"serialNumber":"partial"`,
+	}, "\n")
+	reader := strings.NewReader(input)
+	snapshot, found, err := ParseLatestDeviceSnapshot(reader, reader.Size())
+	if err != nil || !found {
+		t.Fatalf("ParseLatestDeviceSnapshot returned found=%v, err=%v", found, err)
+	}
+	if got := snapshot.BatteryDevices; len(got) != 1 || got[0].SerialNumber != "mouse" || got[0].BatteryLevel != 0 {
+		t.Fatalf("unexpected battery devices: %+v", got)
+	}
+	if got := snapshot.Profiles; len(got) != 1 || got[0].SerialNumber != "keyboard" || got[0].Profile != "Gaming" {
+		t.Fatalf("unexpected active profiles: %+v", got)
+	}
+}
+
 func TestParseDevicesFromLogReturnsLatestBatteryDevices(t *testing.T) {
 	input := strings.Join([]string{
 		`[2026/06/12 20:50:00.000] info: other line`,

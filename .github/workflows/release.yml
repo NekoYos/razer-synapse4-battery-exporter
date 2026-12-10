@@ -53,4 +53,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: dist/razer-synapse4-battery-exporter-*-windows-amd64.zip
+          body_path: ${{ hashFiles(format('docs/releases/{0}.md', github.ref_name)) && format('docs/releases/{0}.md', github.ref_name) || '' }}
           generate_release_notes: true
